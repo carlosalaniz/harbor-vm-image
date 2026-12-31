@@ -1,6 +1,7 @@
 /*
  * Harbor's additions to the noVNC viewer in qemus/qemu: a shared clipboard that needs no panel, and a machine screen
- * that follows the browser window. Loaded by vnc.html before UI.start(); it wraps UI's methods and changes no noVNC file.
+ * that follows the browser window, with fewer pixels when the window is big. Loaded by vnc.html before UI.start(); it
+ * wraps methods of UI and RFB and changes no noVNC file.
  *
  * Browser -> machine
  *   Paste shortcut   The key is held back, the browser's own "paste" event hands over the text (no permission prompt,
@@ -18,6 +19,7 @@ import Deflator from '../core/deflator.js';
 import KeyTable from '../core/input/keysym.js';
 import { isMac } from '../core/util/browser.js';
 import * as Log from '../core/util/logging.js';
+import * as WebUtil from './webutil.js';
 
 // QEMU drops the connection at 1 MiB of clipboard data
 const MAX_BYTES = 1000 * 1000;
@@ -249,6 +251,58 @@ window.addEventListener('blur', () => {
     held.Control = held.Shift = held.Alt = held.Meta = false;
 });
 
+/* ---- screen detail ---- */
+
+// The machine draws every pixel on its processor and QEMU packs it for the browser, so a big window is slow. Ask for a
+// smaller screen and let the picture be stretched to the window (scaleViewport, set below).
+const AUTO_PIXELS = 2750000; // "auto" stays under this: 3822 x 1472 becomes 70 %, 1920 x 1200 is not touched
+const MIN_WIDTH = 1024; // a desktop is not usable below this
+const MIN_HEIGHT = 640;
+const DETAILS = [['auto', 'Automatic'], ['100', 'Sharpest (100%)'], ['85', '85%'], ['70', '70%'], ['50', 'Fastest (50%)']];
+
+function machineSize({ w, h }) {
+    const detail = WebUtil.readSetting('harbor_detail', 'auto');
+    const percent = Number(detail);
+    const wanted = percent > 0 ? percent / 100 : Math.sqrt(AUTO_PIXELS / (w * h));
+    const factor = Math.min(1, Math.max(wanted, MIN_WIDTH / w, MIN_HEIGHT / h));
+    if (!(factor < 1)) return { w, h }; // also a window without a size
+    // QEMU sends the picture in blocks 16 pixels wide
+    const width = Math.floor(w * factor / 16) * 16;
+    return { w: width, h: Math.round(width * h / w) };
+}
+
+// Only the request changes: noVNC measures the window with the same method to scale the picture
+const requestRemoteResize = RFB.prototype._requestRemoteResize;
+RFB.prototype._requestRemoteResize = function () {
+    const size = machineSize(this._screenSize());
+    this._screenSize = () => size;
+    try {
+        requestRemoteResize.call(this);
+    } finally {
+        delete this._screenSize;
+    }
+};
+
+function addDetailSetting() {
+    const mode = document.getElementById('noVNC_setting_resize');
+    const item = document.createElement('li');
+    const label = document.createElement('label');
+    const select = document.createElement('select');
+    label.htmlFor = select.id = 'noVNC_setting_harbor_detail';
+    label.textContent = 'Screen detail (less is faster):';
+    for (const [value, text] of DETAILS) select.add(new Option(text, value));
+    select.value = WebUtil.readSetting('harbor_detail', 'auto');
+    if (!select.value) select.value = 'auto';
+    select.addEventListener('change', () => {
+        WebUtil.writeSetting('harbor_detail', select.value);
+        UI.applyResizeMode();
+    });
+    item.append(label, ' ', select);
+    mode.closest('li').after(item);
+    return () => { select.disabled = UI.getSetting('resize') !== 'remote'; }; // the other modes do not ask for a size
+}
+const showDetailSetting = addDetailSetting();
+
 /* ---- screen size ---- */
 
 // "Remote resizing" alone cuts the picture off while the machine keeps another size (starting up, sign-in, an old
@@ -257,7 +311,7 @@ function fitWhileRemote() {
     if (UI.rfb && UI.getSetting('resize') === 'remote') UI.rfb.scaleViewport = true;
 }
 const applyResizeMode = UI.applyResizeMode;
-UI.applyResizeMode = () => { applyResizeMode(); fitWhileRemote(); };
+UI.applyResizeMode = () => { applyResizeMode(); fitWhileRemote(); showDetailSetting(); };
 
 const connectFinished = UI.connectFinished;
 UI.connectFinished = (e) => {
@@ -265,6 +319,7 @@ UI.connectFinished = (e) => {
     pendingCopy = null;
     connectFinished(e);
     fitWhileRemote();
+    showDetailSetting();
     syncOnFocus();
 };
 
