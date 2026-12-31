@@ -1,0 +1,77 @@
+# Builds and pushes ghcr.io/carlosalaniz/harbor-vm-image for linux/amd64.
+#
+# Push to main: tag = build.json `version`, pushed once (a published version is never pushed again; apps pin digests).
+# Version: upstream's qemus/qemu version, then our own build number (7.50.1 = our first build on 7.50).
+# Run by hand on any other branch: tag = `<version>-<short sha>`, a test build.
+name: image
+on:
+  push:
+    branches: [main]
+    paths: ['Dockerfile', 'build.json', 'viewer/**', '.github/workflows/image.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/carlosalaniz/harbor-vm-image
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read build.json
+        id: meta
+        env:
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          version="$(jq -r .version build.json)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::build.json version must be x.y.z"; exit 1; }
+          tag="$version"
+          [[ "$REF" == refs/heads/main ]] || tag="$version-${SHA:0:7}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Is this tag published already?
+        id: exists
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$TAG" > /dev/null 2>&1; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE:$TAG is published already; not pushed again (raise build.json version)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-buildx-action@v3
+        if: steps.exists.outputs.already == 'false'
+      - name: Build and push
+        id: build
+        if: steps.exists.outputs.already == 'false'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          build-args: VERSION=${{ steps.meta.outputs.tag }}
+          tags: ${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}
+          push: true
+          provenance: mode=max
+          sbom: true
+      - name: Digest to pin
+        if: steps.exists.outputs.already == 'false'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "pushed \`$IMAGE@$DIGEST\` (tag $TAG)" >> "$GITHUB_STEP_SUMMARY"
