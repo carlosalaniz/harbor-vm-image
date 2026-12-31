@@ -15,6 +15,10 @@ RUN set -eu; cd /usr/share/novnc; \
     grep -q '    clipboardPasteFrom(' core/rfb.js; \
     grep -q '    extendedClipboardProvide(' core/rfb.js; \
     grep -q '    _buildExtendedClipboardFlags(' core/rfb.js; \
+    grep -q '    _requestRemoteResize() {' core/rfb.js; \
+    grep -q 'const size = this._screenSize();' core/rfb.js; \
+    grep -q 'id="noVNC_setting_resize"' vnc.html; \
+    for name in readSetting writeSetting; do grep -q "export function $name(" app/webutil.js; done; \
     grep -q 'export default class Deflator' core/deflator.js
 
 ARG VERSION=dev

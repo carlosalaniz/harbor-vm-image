@@ -6,6 +6,9 @@ The image for Harbor's **Virtual Machine** app: [qemus/qemu](https://github.com/
   work; add Shift in a terminal. Text only, 1 MB at most. Works over plain http; over https Chrome can also share the
   clipboard as soon as you return to the window, so the paste entries in the machine's own menus work.
 - **Screen:** the machine's screen takes the size of the browser window.
+- **Screen detail:** in a big window the machine draws fewer pixels and the picture is stretched to fit, which is faster.
+  *Automatic* stays under 2.75 million pixels (a 3822 x 1472 window gets 70% of its width and height) and leaves smaller
+  windows alone. Change it in the viewer: gear, *Screen detail*. It works with *Scaling mode: Remote resizing*.
 
 Only the viewer changes. QEMU and `/storage` are upstream's, so an existing machine keeps its disk when it moves to
 this image.
@@ -14,6 +17,10 @@ this image.
 
 The clipboard channel must have `mouse=off` (`-chardev qemu-vdagent,id=vdagent0,name=vdagent,mouse=off,clipboard=on`).
 It carries the mouse too by default, and that path keeps the old screen size: after a resize the pointer is off.
+
+`LOSSY: "Y"` is recommended: without it QEMU ignores the viewer's *Quality* setting.
+
+If the screen does not follow the window, the browser has an older choice saved: gear, *Scaling mode: Remote resizing*.
 
 ## Inside the machine
 
